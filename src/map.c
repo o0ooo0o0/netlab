@@ -76,6 +76,7 @@ void *map_get(map_t *map, const void *key) {
         return NULL;
     for (size_t i = 0; i < map->max_size; i++) {
         uint8_t *entry = map_entry_get(map, i);
+        int temp=map_entry_valid(map, entry);
         if (map_entry_valid(map, entry) && !map->key_compare(key, entry, map->key_len))
             return entry + map->key_len;
     }

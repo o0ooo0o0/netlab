@@ -70,7 +70,26 @@ uint8_t ip_prefix_match(uint8_t *ipa, uint8_t *ipb) {
  * @return uint16_t 校验和
  */
 uint16_t checksum16(uint16_t *data, size_t len) {
-    // TO-DO
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t sum = 0;
+
+    // 累加所有16位字（大端）
+    while (len > 1) {
+        sum += (uint16_t)((p[0] << 8) | p[1]);
+        p += 2;
+        len -= 2;
+    }
+
+    // 若为奇数字节，最后一个字节高位补零
+    if (len == 1) {
+        sum += (uint16_t)(p[0] << 8);
+    }
+
+    // 折叠进位直到无进位
+    while (sum >> 16) {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    return (uint16_t)(~sum);
 }
 
 #pragma pack(1)
@@ -92,6 +111,48 @@ typedef struct peso_hdr {
  * @param dst_ip    目的IP地址
  * @return uint16_t 计算得到的16位校验和
  */
-uint16_t transport_checksum(uint8_t protocol, buf_t *buf, uint8_t *src_ip, uint8_t *dst_ip) {
-    // TO-DO
+uint16_t transport_checksum(uint8_t protocol, buf_t *buf, uint8_t *src_ip, uint8_t *dst_ip) {   //////怎么考虑大小端？
+    // 伪首部：src(4) + dst(4) + placeholder(1=0) + protocol(1) + udp_len(2)
+    uint32_t sum = 0;
+    const uint8_t *p;
+    size_t len;
+
+    // 累加 src_ip (4 bytes)
+    p = src_ip;
+    sum += (uint16_t)((p[0] << 8) | p[1]);
+    sum += (uint16_t)((p[2] << 8) | p[3]);
+
+    // 累加 dst_ip (4 bytes)
+    p = dst_ip;
+    sum += (uint16_t)((p[0] << 8) | p[1]);
+    sum += (uint16_t)((p[2] << 8) | p[3]);
+
+    // placeholder (0) + protocol (1 byte) + udp_len (2 bytes)
+    sum += (uint16_t)((0 << 8) | protocol); // placeholder in high byte, protocol in low byte
+
+    // udp length: buf->len is UDP header + payload (assume caller ensured that)
+    // uint16_t udp_len = (uint16_t)buf->len;
+    // sum += (uint16_t)((udp_len >> 8) & 0xFF);
+    // sum += (uint16_t)(udp_len & 0xFF);
+///!!!!!!!!!!注意大小端否则会出现数据量小的时候正常，数据量大就出问题的现象!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!11
+    //计算校验和时要以网络序（大端）累加长度字段
+    sum+=(uint16_t)buf->len;   
+    // Above we added udp_len as two bytes; another way is sum += swap16(udp_len)
+
+    // 累加 UDP header + payload
+    p = buf->data;
+    len = buf->len;
+    while (len > 1) {
+        sum += (uint16_t)((p[0] << 8) | p[1]);
+        p += 2;
+        len -= 2;
+    }
+    if (len == 1) {
+        sum += (uint16_t)(p[0] << 8); // pad last byte as high byte
+    }
+
+    // 折叠进位
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+
+    return (uint16_t)(~sum);
 }

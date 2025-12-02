@@ -37,13 +37,15 @@ typedef enum tcp_state {
     TCP_STATE_LAST_ACK
 } tcp_state_t;
 
+
+
 typedef struct tcp_connection {
     /* TCP connection states */
     tcp_state_t state;
-    uint8_t not_send_empty_ack;
+    uint8_t not_send_empty_ack;// 标识是否需要发送空 ACK
 
     /* TCP communication states */
-    int port;
+    int port;// 连接对应的本地端口号
     uint32_t seq;  // 要发送的序列号
     uint32_t ack;  // 要发送的 ACK
 } tcp_conn_t;

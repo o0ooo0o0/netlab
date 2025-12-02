@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <utils.h>
 /**
  * @brief 初始的arp包
  *
@@ -51,23 +52,42 @@ void arp_print() {
     printf("===ARP TABLE  END ===\n");
 }
 
+
+/**
+ * 
+ */
 /**
  * @brief 发送一个arp请求
  *
  * @param target_ip 想要知道的目标的ip地址
  */
 void arp_req(uint8_t *target_ip) {
-    // TO-DO
+    /* 初始化为 ARP 包本身的长度，后续由以太网层添加以太网头 */
+    buf_init(&txbuf, sizeof(arp_pkt_t));      /////初始化完成后，不用添加头部，而是直接使用txbuf.data指向数据区
+    arp_pkt_t *arp_req_pkt = (arp_pkt_t *)txbuf.data;
+    memcpy(arp_req_pkt, &arp_init_pkt, sizeof(arp_pkt_t));
+    arp_req_pkt->opcode16 = swap16(ARP_REQUEST);
+    memcpy(arp_req_pkt->target_ip, target_ip, NET_IP_LEN);
+
+    ethernet_out(&txbuf, ether_broadcast_mac, NET_PROTOCOL_ARP);
 }
 
 /**
- * @brief 发送一个arp响应
+ * @brief 发送一个arp响应    
  *
  * @param target_ip 目标ip地址
  * @param target_mac 目标mac地址
  */
 void arp_resp(uint8_t *target_ip, uint8_t *target_mac) {
     // TO-DO
+    /* 初始化为 ARP 包本身的长度，后续由以太网层添加以太网头 */
+    buf_init(&txbuf, sizeof(arp_pkt_t));
+    arp_pkt_t *arp_resp_pkt = (arp_pkt_t *)txbuf.data;
+    memcpy(arp_resp_pkt, &arp_init_pkt, sizeof(arp_pkt_t));
+    arp_resp_pkt->opcode16 = swap16(ARP_REPLY);
+    memcpy(arp_resp_pkt->target_ip, target_ip, NET_IP_LEN);
+    memcpy(arp_resp_pkt->target_mac, target_mac, NET_MAC_LEN);
+    ethernet_out(&txbuf, target_mac, NET_PROTOCOL_ARP);
 }
 
 /**
@@ -78,6 +98,36 @@ void arp_resp(uint8_t *target_ip, uint8_t *target_mac) {
  */
 void arp_in(buf_t *buf, uint8_t *src_mac) {
     // TO-DO
+    if(buf->len<sizeof(arp_pkt_t)){
+        return;
+    }
+    arp_pkt_t *arp_pkt = (arp_pkt_t *)buf->data;
+    if( swap16(arp_pkt->hw_type16)!=ARP_HW_ETHER ||
+        swap16(arp_pkt->pro_type16)!=NET_PROTOCOL_IP ||
+        arp_pkt->hw_len!=NET_MAC_LEN ||
+        arp_pkt->pro_len!=NET_IP_LEN||
+        (swap16(arp_pkt->opcode16)!=ARP_REQUEST && swap16(arp_pkt->opcode16)!=ARP_REPLY)){
+        return;
+    }
+    map_set(&arp_table,arp_pkt->sender_ip,arp_pkt->sender_mac);
+
+    // 检查是否有数据包在等待这个 IP 的 MAC（即缓存中是否有目标为该 IP 的数据包）
+    void *cached_buf_ptr = map_get(&arp_buf, arp_pkt->sender_ip);
+    if (cached_buf_ptr != NULL) {
+        buf_t *pending_buf = (buf_t *)cached_buf_ptr; 
+
+        // 发送缓存的数据包！目标 MAC 现在已知了
+        ethernet_out(pending_buf, arp_pkt->sender_mac, NET_PROTOCOL_IP);  // 假设是 IP 包
+        // 从缓存中移除
+        map_delete(&arp_buf, arp_pkt->sender_ip);
+    } 
+    else {
+        // 如果是 ARP 请求，并且在问我的 IP
+        if (swap16(arp_pkt->opcode16) == ARP_REQUEST &&
+            memcmp(arp_pkt->target_ip, net_if_ip, NET_IP_LEN) == 0) {
+            arp_resp(arp_pkt->sender_ip, arp_pkt->sender_mac);
+        }
+    }
 }
 
 /**
@@ -88,6 +138,21 @@ void arp_in(buf_t *buf, uint8_t *src_mac) {
  */
 void arp_out(buf_t *buf, uint8_t *ip) {
     // TO-DO
+    uint8_t *mac=map_get(&arp_table,ip);
+    if(mac!=NULL){
+        ethernet_out(buf,mac,NET_PROTOCOL_IP);
+    }
+    else{
+        //缓存数据包
+        if(map_get(&arp_buf,ip)!=NULL){
+            return;
+        }
+        else{
+            map_set(&arp_buf,ip,buf);
+            arp_req(ip);
+        }
+    }
+
 }
 
 /**

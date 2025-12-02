@@ -116,7 +116,24 @@ static inline void tcp_close_connection(uint8_t remote_ip[NET_IP_LEN], uint16_t 
  * @param flags     TCP 标志位
  */
 void tcp_out(tcp_conn_t *tcp_conn, buf_t *buf, uint16_t src_port, uint8_t *dst_ip, uint16_t dst_port, uint8_t flags) {
-    /* =============================== TODO 1 BEGIN =============================== */
+    /* =============================== TODO 1 BEGIN =============================== */    
+
+    buf_add_header(buf,sizeof(tcp_hdr_t));
+    tcp_hdr_t* head=(tcp_hdr_t*)buf->data;
+    head->src_port16=swap16(src_port);
+    head->dst_port16=swap16(dst_port);
+    head->seq=swap32(tcp_conn->seq);
+    head->ack=swap32(tcp_conn->ack);
+    head->doff=5<<4;
+    head->flags=flags;
+    head->win=swap16(TCP_MAX_WINDOW_SIZE);
+    head->checksum16=0;
+    head->uptr=0;
+    head->checksum16=swap16(transport_checksum(NET_PROTOCOL_TCP,buf,net_if_ip,dst_ip));
+    ip_out(buf,dst_ip,NET_PROTOCOL_TCP);
+    // //更新序列号
+    // tcp_conn->seq+=temp;
+    // //确认号更新
 
     /* =============================== TODO 1 END =============================== */
 }
@@ -138,7 +155,9 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
     // 校验checksum
     uint16_t checksum = hdr->checksum16;
     hdr->checksum16 = 0;
-    if (transport_checksum(NET_PROTOCOL_TCP, buf, src_ip, net_if_ip) != checksum)
+    hdr->uptr=0;///本实验默认为0，一定要置0，否则校验和算不对（在web_server.c测试时会出错）???
+    uint16_t checksum_=swap16(transport_checksum(NET_PROTOCOL_TCP, buf, src_ip, net_if_ip));
+    if ( checksum_!= checksum)
         return;
 
     uint8_t *remote_ip = src_ip;
@@ -165,22 +184,22 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
     switch (tcp_conn->state) {
         case TCP_STATE_LISTEN:
             // TODO: 仅在收到连接报文时（SYN报文）才做出处理，否则直接返回
-
+            if(!TCP_FLG_ISSET(recv_flags,TCP_FLG_SYN))return;
             // TODO: 初始化 TCP 连接上下文（tcp_conn结构体）的seq字段
-
+            tcp_conn->seq=tcp_generate_initial_seq();
             // TODO: 填写 TCP 连接上下文（tcp_conn结构体）的ack字段
-
+            tcp_conn->ack=swap32(hdr->seq)+1;
             // TODO: 填写回复标志 send_flags
-
+            send_flags=TCP_FLG_SYN|TCP_FLG_ACK;
             // TODO: 进行状态转移
-
+            tcp_conn->state=TCP_STATE_SYN_RECEIVED;
             break;
 
         case TCP_STATE_SYN_RECEIVED:
             // TODO: 仅在收到确认报文时（ACK报文）才做出处理，否则直接返回
-
+            if(!TCP_FLG_ISSET(recv_flags,TCP_FLG_ACK))return;
             // TODO: 进行状态转移
-
+            tcp_conn->state=TCP_STATE_ESTABLISHED;
             break;
 
         case TCP_STATE_ESTABLISHED:
@@ -191,18 +210,25 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
                 return;
             }
             // TODO: 计算接收到的数据长度，更新 ACK
-
+                // 计算有效载荷长度（减去TCP头部）
+            uint16_t payload_len = buf->len - tcp_hdr_sz;
+            tcp_conn->ack += payload_len;  
             // TODO: 如果接收报文携带数据，则填写回复标志 send_flags 发送ACK
-
+            if(payload_len!=0)send_flags|=TCP_FLG_ACK;
             // TODO: 如果收到 FIN 报文，则增加 send_flags 相应标志位，并且进行状态转移
-
+            if(TCP_FLG_ISSET(recv_flags,TCP_FLG_FIN)){
+                tcp_conn->ack+=1;//如果是挥手，则多消耗一个序号
+                send_flags|=TCP_FLG_ACK;
+                tcp_conn->state=TCP_STATE_CLOSE_WAIT;
+            }
             break;
 
-        case TCP_STATE_LAST_ACK:
+        case TCP_STATE_LAST_ACK: 
             // TODO: 仅在收到确认报文时（ACK报文）才做出处理，否则直接返回
-
+            if(!TCP_FLG_ISSET(recv_flags,TCP_FLG_ACK))return; //////为什么以这个作为条件
             // TODO: 关闭 TCP 连接
-
+                tcp_close_connection(remote_ip, remote_port, host_port);
+                return;
             break;
 
         default:
@@ -212,7 +238,19 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
 
     /* Step2 ：如果接收报文携带数据，则将数据部分交付给上层应用 */
     // TODO
-
+    tcp_handler_t* handler=map_get(&tcp_handler_table, &host_port);
+    if(handler){
+        if(buf->len>tcp_hdr_sz)
+        {
+            buf_remove_header(buf,tcp_hdr_sz);
+            (*handler)(tcp_conn,buf->data,buf->len,remote_ip,remote_port); ///传给上层
+        }
+    }
+    else {
+        // 未注册处理程序，发送 ICMP 端口不可达
+        icmp_unreachable(buf, src_ip, ICMP_CODE_PORT_UNREACH);
+        return;
+    }
 
     /* Step3 ：调用tcp_out()发送回复报文，更新TCP连接序列号。 */
     // 如果无需回复，则接收逻辑结束
@@ -225,10 +263,14 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
         return;
     }
 
-    // TODO:  初始化一个新的缓冲区，发送回复报文
+    // TODO:  初始化一个新的缓冲区，发送回复报文   
+    buf_init(&txbuf,0);
+    tcp_out(tcp_conn, &txbuf, host_port, remote_ip, remote_port, send_flags);
 
-    // TODO: 更新序列号
-
+    // TODO: 更新序列号，确认号在上边已经处理了
+    //tcp_conn->seq+=buf->len;错误，序列号的更新要根据发送的报文段来更新而不是接收的报文段
+    // 在调用tcp_out之后，根据发送的内容更新序列号
+    tcp_conn->seq += bytes_in_flight(0, send_flags);
     /* =============================== TODO 2 END =============================== */
 }
 

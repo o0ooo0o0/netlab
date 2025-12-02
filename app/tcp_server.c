@@ -4,13 +4,13 @@
 #ifdef TCP
 #include "tcp.h"
 void tcp_handler(tcp_conn_t *tcp_conn, uint8_t *data, size_t len, uint8_t *src_ip, uint16_t src_port) {
-    for (int i = 0; i < len; i++)
+    for (int i = 0; i < len; i++)//打印下层传递进来的数据
         putchar(data[i]);
     if (len)
         putchar('\n');
     fflush(stdout);
 
-    tcp_send(tcp_conn, data, len, 60000, src_ip, src_port);  // 发送tcp包
+    tcp_send(tcp_conn, data, len, 60000, src_ip, src_port);  // 回显发送tcp包
 }
 #endif
 

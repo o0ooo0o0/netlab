@@ -41,6 +41,21 @@ add_executable(web_server
 target_link_libraries(web_server ${PCAP})
 target_compile_definitions(web_server PUBLIC HTTP_RESOURCE_DIR="${HTTP_RESOURCE_DIR}" ICMP TCP)
 
+add_executable(ping
+    ${DIR_SRCS}       # 包含 src 下的所有源文件(协议栈实现)
+    ./app/ping.c      # 你的 main.c 文件路径 (假设你把它重命名并放在了 app 目录下)
+)
+target_link_libraries(ping ${PCAP}) # 链接 pcap 库
+target_compile_definitions(ping PRIVATE ICMP TCP UDP) # 启用必要的协议宏
+
+
+add_executable(rebuild_ip
+    ${DIR_SRCS}       # 包含 src 下的所有源文件(协议栈实现)
+    ./app/rebuild_ip.c      # 你的 main.c 文件路径 (假设你把它重命名并放在了 app 目录下)
+)
+target_link_libraries(rebuild_ip ${PCAP}) # 链接 pcap 库
+target_compile_definitions(rebuild_ip PRIVATE ICMP TCP UDP) # 启用必要的协议宏
+
 set(TEST_FIX_SOURCE 
     testing/faker/driver.c 
     testing/global.c
@@ -129,6 +144,9 @@ add_executable(icmp_test
 )
 target_link_libraries(icmp_test ${PCAP})
 target_compile_definitions(icmp_test PUBLIC TEST ICMP UDP)
+
+
+
 
 add_executable(udp_test
     testing/udp_test.c
