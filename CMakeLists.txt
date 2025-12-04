@@ -56,6 +56,16 @@ add_executable(rebuild_ip
 target_link_libraries(rebuild_ip ${PCAP}) # 链接 pcap 库
 target_compile_definitions(rebuild_ip PRIVATE ICMP TCP UDP) # 启用必要的协议宏
 
+add_executable(ftp
+    ${DIR_SRCS}       # 包含 src 下的所有源文件(协议栈实现)
+    ./app/ftp.c      # 你的 main.c 文件路径 (假设你把它重命名并放在了 app 目录下)
+
+)
+target_link_libraries(ftp ${PCAP}) # 链接 pcap 库
+target_compile_definitions(ftp PRIVATE ICMP TCP UDP) # 启用必要的协议宏
+
+
+
 set(TEST_FIX_SOURCE 
     testing/faker/driver.c 
     testing/global.c

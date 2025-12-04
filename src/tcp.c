@@ -164,13 +164,16 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
     uint16_t remote_port = swap16(hdr->src_port16);
     uint16_t host_port = swap16(hdr->dst_port16);
     tcp_conn_t *tcp_conn = tcp_get_connection(remote_ip, remote_port, host_port, true);
-
+    tcp_conn->port_remote=remote_port;
+    tcp_conn->ip_remote=src_ip;
     uint8_t recv_flags = hdr->flags;
     // 收到RST，关闭 TCP 连接
     if (TCP_FLG_ISSET(recv_flags, TCP_FLG_RST)) {
         tcp_close_connection(remote_ip, remote_port, host_port);
         return;
     }
+
+
 
     uint32_t remote_seq = swap32(hdr->seq);
     uint32_t tcp_hdr_sz = (hdr->doff >> 4) * 4;
@@ -199,6 +202,7 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
             // TODO: 仅在收到确认报文时（ACK报文）才做出处理，否则直接返回
             if(!TCP_FLG_ISSET(recv_flags,TCP_FLG_ACK))return;
             // TODO: 进行状态转移
+            tcp_conn->enter_establish=1;
             tcp_conn->state=TCP_STATE_ESTABLISHED;
             break;
 
@@ -230,9 +234,18 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
                 tcp_close_connection(remote_ip, remote_port, host_port);
                 return;
             break;
+        case TCP_STATE_FIN_WAIT1:         ///简化了（没处理第二次挥手，直接处理第三次握手）
+            if(TCP_FLG_ISSET(recv_flags,TCP_FLG_ACK)&&TCP_FLG_ISSET(recv_flags,TCP_FLG_FIN))
+            {   
+                buf_init(&txbuf,0);
+                tcp_conn->seq=swap32(hdr->ack);
+                tcp_conn->ack=swap32(hdr->seq)+1;
+                tcp_out(tcp_conn, &txbuf, host_port, remote_ip, remote_port, TCP_FLG_ACK);
+                return;
+            }
 
         default:
-            printf("do not support state %d\n", tcp_conn->state);
+            //printf("do not support state %d\n", tcp_conn->state);
             break;
     }
 
@@ -244,6 +257,15 @@ void tcp_in(buf_t *buf, uint8_t *src_ip) {
         {
             buf_remove_header(buf,tcp_hdr_sz);
             (*handler)(tcp_conn,buf->data,buf->len,remote_ip,remote_port); ///传给上层
+        }
+        else if(tcp_conn->state==TCP_STATE_ESTABLISHED){ ///三次握手成功给上层传的信息
+            const char *welcome = "established!!!";
+            (*handler)(tcp_conn,(uint8_t*)welcome,buf->len,remote_ip,remote_port); ///传给上层
+        }
+        else if(tcp_conn->state==TCP_STATE_CLOSE_WAIT)///收到第一次挥手给上层传的信息
+        { 
+            const char *goodbye = "first_sayGoodbye";
+            (*handler)(tcp_conn,(uint8_t*)goodbye,buf->len,remote_ip,remote_port); ///传给上层
         }
     }
     else {
@@ -288,10 +310,6 @@ void tcp_send(tcp_conn_t *tcp_conn, uint8_t *data, uint16_t len, uint16_t src_po
     // 检查payload长度是否合法
     if (len > TCP_MAX_WINDOW_SIZE) {
         printf("package is too big [max value = %d, current value = %d], please split it into small pieces in the user functions.\n", TCP_MAX_WINDOW_SIZE, len);
-        return;
-    }
-    if (len == 0) {
-        printf("no payload to send, skipping transmission.\n");
         return;
     }
 

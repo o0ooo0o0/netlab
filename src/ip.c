@@ -41,7 +41,6 @@ void rebuild_ip(temp_t* ip_buf,buf_t*buf){
         buf_init(&valid_data,ip_buf->total_len);
         // 从ip_buf->rebuild_buf->data的起始位置拷贝total_len长度的数据到valid_data
         memcpy(valid_data.data, ip_buf->rebuild_buf->data, ip_buf->total_len);
-        printf("send");
         if (net_in(&valid_data, head->protocol, head->src_ip) == -1)
             {  
                 printf("不可达");/*暂时先不考虑不可达*/

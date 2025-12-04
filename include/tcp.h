@@ -46,8 +46,12 @@ typedef struct tcp_connection {
 
     /* TCP communication states */
     int port;// 连接对应的本地端口号
+    int port_remote;
+    uint8_t * ip_remote;
     uint32_t seq;  // 要发送的序列号
     uint32_t ack;  // 要发送的 ACK
+    int enter_establish;
+
 } tcp_conn_t;
 
 #define TCP_FLG_URG (1 << 5)
@@ -73,4 +77,7 @@ void tcp_close(uint16_t port);
 void tcp_in(buf_t *buf, uint8_t *src_ip);
 void tcp_out(tcp_conn_t *tcp_conn, buf_t *buf, uint16_t src_port, uint8_t *dst_ip, uint16_t dst_port, uint8_t flags);
 void tcp_send(tcp_conn_t *tcp_conn, uint8_t *data, uint16_t len, uint16_t src_port, uint8_t *dst_ip, uint16_t dst_port);
+
+
+
 #endif
